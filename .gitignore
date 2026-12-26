@@ -1,0 +1,6 @@
+.env
+venv/
+receipts/
+__pycache__/
+*.pyc
+*.before-*
