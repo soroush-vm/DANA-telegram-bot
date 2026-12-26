@@ -36,6 +36,9 @@ logging.basicConfig(
 
 log = logging.getLogger("petty-cash-bot")
 
+# لاگ httpx آدرس کامل درخواست‌ها را می‌نویسد که توکن ربات داخل آن است
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
 
 # ---------- تنظیمات ربات ----------
 
@@ -455,6 +458,30 @@ async def cancel(
     return ConversationHandler.END
 
 
+# ---------- پیام خارج از مکالمه ----------
+
+async def no_conversation(
+    update: Update,
+    ctx: ContextTypes.DEFAULT_TYPE,
+):
+    """
+    با هر بار اجرای دوباره ربات، مکالمه‌های نیمه‌کاره از بین می‌روند
+    ولی دکمه‌های قدیمی در تلگرام می‌مانند. اینجا کیبورد درست برمی‌گردد.
+    """
+
+    if not is_allowed(update):
+        await update.message.reply_text(
+            "شما اجازه استفاده از این ربات را ندارید."
+        )
+        return
+
+    await update.message.reply_text(
+        "ثبت فیش در جریان نیست.\n"
+        "برای شروع، دکمه زیر را بزنید.",
+        reply_markup=main_keyboard(),
+    )
+
+
 # ---------- مدیریت خطاها ----------
 
 async def on_error(
@@ -588,6 +615,9 @@ def main():
                 cancel,
             )
         ],
+
+        # دکمه «ارسال فیش» وسط مکالمه هم ثبت را از اول شروع می‌کند
+        allow_reentry=True,
     )
 
     # ---------- ثبت Handlerها ----------
@@ -600,6 +630,14 @@ def main():
     )
 
     app.add_handler(conv)
+
+    # باید آخر از همه بماند: هر پیامی که بالا جواب نگرفته باشد
+    app.add_handler(
+        MessageHandler(
+            filters.ChatType.PRIVATE & filters.UpdateType.MESSAGE,
+            no_conversation,
+        )
+    )
 
     app.add_error_handler(on_error)
 
