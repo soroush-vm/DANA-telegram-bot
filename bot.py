@@ -5,6 +5,7 @@ import asyncio
 from datetime import datetime
 from pathlib import Path
 
+import smb_storage
 from dotenv import load_dotenv
 from psycopg_pool import AsyncConnectionPool
 
@@ -53,12 +54,7 @@ CURRENCY_LABEL = os.getenv("CURRENCY_LABEL", "ریال")
 
 # ---------- مسیر ذخیره فیش‌ها ----------
 
-RECEIPTS_DIR = Path(__file__).parent / "receipts"
-
-RECEIPTS_DIR.mkdir(
-    parents=True,
-    exist_ok=True,
-)
+# عکس‌ها روی فایل‌سرور شرکت ذخیره می‌شوند (smb_storage.py و SMB_* در .env)
 
 
 # ---------- تنظیمات مکالمه ----------
@@ -86,6 +82,8 @@ async def post_init(app: Application):
     await pool.open()
 
     log.info("Database pool opened")
+
+    await smb_storage.log_status()
 
 
 async def post_shutdown(app: Application):
@@ -339,15 +337,6 @@ async def got_amount(
 
     now = datetime.now().astimezone()
 
-    # ---------- ساخت پوشه ماهانه ----------
-
-    month_dir = RECEIPTS_DIR / f"{now:%Y-%m}"
-
-    month_dir.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
-
     # ---------- ساخت نام فایل ----------
 
     base = (
@@ -358,16 +347,7 @@ async def got_amount(
 
     ext = ctx.user_data["ext"]
 
-    path = month_dir / f"{base}{ext}"
-
-    # جلوگیری از بازنویسی فایل مشابه
-
-    n = 2
-
-    while path.exists():
-        path = month_dir / f"{base}_{n}{ext}"
-
-        n += 1
+    path = None
 
     try:
         # ---------- دانلود عکس از تلگرام ----------
@@ -376,7 +356,11 @@ async def got_amount(
             ctx.user_data["file_id"]
         )
 
-        await tg_file.download_to_drive(path)
+        data = bytes(await tg_file.download_as_bytearray())
+
+        # ---------- ذخیره عکس روی فایل‌سرور ----------
+
+        path = await smb_storage.save(f"{now:%Y-%m}", base, ext, data)
 
         # ---------- ثبت اطلاعات در PostgreSQL ----------
 
@@ -411,7 +395,8 @@ async def got_amount(
         # اگر ثبت ناموفق بود،
         # فایل دانلودشده را پاک می‌کنیم.
 
-        path.unlink(missing_ok=True)
+        if path:
+            await smb_storage.delete(path)
 
         await update.message.reply_text(
             "⚠️ خطا در ثبت فیش.\n"
@@ -430,7 +415,7 @@ async def got_amount(
     log.info(
         "Receipt %s saved: %s",
         receipt_id,
-        path.name,
+        path,
     )
 
     # await update.message.reply_text(
